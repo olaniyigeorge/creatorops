@@ -10,6 +10,7 @@ from app.comms import briefs as comms
 from app.db.base import utcnow
 from app.db.models import Brief, BriefStatus, CalendarItem
 from app.db.repo import WorkspaceRepo
+from app.integrations import google_calendar
 from app.tasks import dispatch
 from app.workflows.brief_flow import OPEN, aware
 
@@ -20,6 +21,7 @@ S = BriefStatus
 EDITOR_TRANSITIONS = {
     S.ASSIGNED.value: {S.IN_PROGRESS.value, S.SUBMITTED.value},
     S.IN_PROGRESS.value: {S.SUBMITTED.value},
+    S.CHANGES_REQUESTED.value: {S.IN_PROGRESS.value, S.SUBMITTED.value},
 }
 
 
@@ -112,6 +114,17 @@ def update_brief(brief_id: str, body: BriefUpdate, ctx: WorkspaceContext = Depen
         brief.due_at = fields["due_at"]
         brief.followup_count = 0  # a new date is a fresh deadline
         brief.last_followup_at = None
+    if fields.get("editor_id") or fields.get("due_at"):
+        item = WorkspaceRepo(ctx.db, CalendarItem, ctx.workspace.id).get(brief.calendar_item_id)
+        if item is not None and brief.due_at is not None:
+            assigned_editor = comms.member_user(ctx.db, ctx.workspace.id, brief.editor_id) if brief.editor_id else None
+            google_calendar.sync_production_deadline_event(
+                ctx.db,
+                ctx.workspace,
+                item,
+                brief.due_at,
+                editor_label=(assigned_editor.name or assigned_editor.email) if assigned_editor else "",
+            )
     ctx.db.commit()
     for e in emails:
         dispatch.enqueue_email(e.to, e.subject, e.html)
