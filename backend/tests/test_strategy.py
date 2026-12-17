@@ -215,3 +215,60 @@ def test_calendar_visibility(client, engine, db, agent_env):
     owid = other.post("/workspaces", json={"name": "Other"}).json()["id"]
     assert other.get(f"/workspaces/{owid}/calendar/{first}").status_code == 404
     assert other.get(f"/workspaces/{owid}/calendar/not-a-uuid").status_code == 404
+
+
+def test_timely_context_includes_date_window_and_seasonal_moments():
+    mid_dec = datetime(2026, 12, 17, 9, 0, tzinfo=timezone.utc)
+    ctx = st.timely_context(now=mid_dec, days=30, region_code="GB")
+    assert "December 17, 2026" in ctx
+    assert "region: GB" in ctx
+    assert "Christmas" in ctx
+    assert "New Year" in ctx
+
+    oct_dt = datetime(2026, 10, 5, 9, 0, tzinfo=timezone.utc)
+    oct_ctx = st.timely_context(now=oct_dt, days=30)
+    assert "Cybersecurity Awareness Month" in oct_ctx
+
+
+def test_strategy_prompts_include_timely_context_and_attach_youtube_performance(client, db, agent_env, monkeypatch):
+    def fake_topic_check(profile, queries):
+        return {
+            q: {
+                "query": q,
+                "lookback_days": 90,
+                "sample_count": 3,
+                "avg_views_per_day": 420.5,
+                "median_views": 12000,
+                "top_video": {
+                    "title": f"Top video for {q}",
+                    "video_id": "abc123",
+                    "views": 25000,
+                    "avg_views_per_day": 800.0,
+                    "published_at": "2026-12-01T00:00:00Z",
+                },
+                "status": "ok",
+                "note": "",
+            }
+            for q in queries
+        }
+
+    monkeypatch.setattr(strategy_flow, "check_topic_performance", fake_topic_check)
+    wid, _ = new_workspace(client, db, "medium")
+    start_strategy(client, wid)
+
+    [niche_ap] = pending(client, wid)
+    assert "Today's date:" in agent_env.niche.prompts[0]
+    assert niche_ap["payload"]["options"][0]["youtube_performance"]["avg_views_per_day"] == 420.5
+    assert "YouTube recent performance" in niche_ap["payload"]["evidence"]
+
+    assert decide(client, wid, niche_ap["id"], decision="approve").status_code == 200
+    [cal_ap] = pending(client, wid)
+    assert "Today's date:" in agent_env.calendar.prompts[0]
+    first_item = cal_ap["payload"]["items"][0]
+    assert first_item["youtube_performance"]["status"] == "ok"
+    assert first_item["youtube_performance"]["top_video"]["video_id"] == "abc123"
+    assert "YouTube recent performance" in cal_ap["payload"]["evidence"]
+
+    assert decide(client, wid, cal_ap["id"], decision="approve").status_code == 200
+    saved = client.get(f"/workspaces/{wid}/calendar").json()
+    assert saved[0]["idea_json"]["youtube_performance"]["avg_views_per_day"] == 420.5
