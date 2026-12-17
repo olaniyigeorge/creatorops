@@ -179,6 +179,22 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0
 .btn.sm, button.sm { min-height: 36px; padding: 0 14px; font-size: 0.86rem; }
 .btn.block, button.block { width: 100%; }
 button:disabled { opacity: 0.5; cursor: not-allowed; }
+.tooltip-wrap {
+  position: relative; display: inline-flex; align-items: center;
+}
+.tooltip-wrap[data-tooltip] { cursor: not-allowed; }
+.tooltip-wrap[data-tooltip]::after {
+  content: attr(data-tooltip);
+  position: absolute; bottom: calc(100% + 10px); left: 50%; transform: translateX(-50%) translateY(4px);
+  width: max-content; max-width: 320px; padding: 8px 11px; border-radius: 8px;
+  background: var(--text); color: var(--bg); font-size: 0.8rem; font-weight: 500; line-height: 1.35;
+  box-shadow: var(--shadow-md); pointer-events: none; opacity: 0; visibility: hidden;
+  transition: opacity 0.15s ease, transform 0.15s ease; z-index: 40; white-space: normal; text-align: left;
+}
+.tooltip-wrap[data-tooltip]:hover::after,
+.tooltip-wrap[data-tooltip]:focus-within::after {
+  opacity: 1; visibility: visible; transform: translateX(-50%) translateY(0);
+}
 .icon-btn {
   position: relative; width: 44px; height: 44px; min-height: 44px; padding: 0; border-radius: 50%;
   background: transparent; border-color: transparent; color: var(--text);
@@ -187,7 +203,7 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
 
 label { display: block; font-weight: 650; font-size: 0.9rem; margin: 1rem 0 0.4rem; }
 label .hint { font-weight: 450; color: var(--muted); font-size: 0.82rem; }
-input[type=text], input[type=email], input[type=number], input[type=date], select, textarea {
+input:not([type]), input[type=text], input[type=email], input[type=number], input[type=date], select, textarea {
   width: 100%; font: inherit; font-size: 16px; /* 16px stops iOS zooming on focus */
   min-height: 46px; padding: 10px 14px; border-radius: var(--radius-sm);
   border: 1px solid var(--border-strong); background: var(--surface); color: var(--text);
