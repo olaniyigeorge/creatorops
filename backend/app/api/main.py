@@ -5,6 +5,7 @@ from app.api import (
     brief_routes,
     auth_routes,
     calendar_routes,
+    deliverable_routes,
     notification_routes,
     onboarding_routes,
     run_routes,
@@ -20,6 +21,7 @@ app.include_router(approval_routes.router)
 app.include_router(notification_routes.router)
 app.include_router(onboarding_routes.router)
 app.include_router(calendar_routes.router)
+app.include_router(deliverable_routes.router)
 app.include_router(brief_routes.router)
 
 
