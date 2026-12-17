@@ -26,7 +26,7 @@ class Settings(BaseSettings):
 
     # --- LLM (model agnostic: any provider supported by langchain init_chat_model) ---
     LLM_PROVIDER: str = "google_genai"
-    LLM_MODEL: str = "gemini-2.5-flash-lite"
+    LLM_MODEL: str = "gemini-3.5-flash-lite"
     LLM_TEMPERATURE: float = 0.7
 
     # --- Video generation (optional feature, pluggable provider) ---
