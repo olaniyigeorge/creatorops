@@ -36,8 +36,30 @@ class CalendarProposal(BaseModel):
     ideas: list[VideoIdeaDraft] = Field(min_length=1, max_length=MAX_CALENDAR_ITEMS)
 
 
+class TopVideoSample(BaseModel):
+    title: str
+    video_id: str = ""
+    views: int = 0
+    avg_views_per_day: float = 0.0
+    published_at: str = ""
+
+
+class TopicPerformance(BaseModel):
+    """Recent YouTube performance check for a suggested topic or niche."""
+
+    query: str
+    lookback_days: int = 90
+    sample_count: int = 0
+    avg_views_per_day: float = 0.0
+    median_views: int = 0
+    top_video: Optional[TopVideoSample] = None
+    status: str = "ok"  # ok | no_results | unavailable
+    note: str = ""
+
+
 class CalendarEntry(VideoIdeaDraft):
     scheduled_for: datetime
+    youtube_performance: Optional[TopicPerformance] = None
 
     @field_validator("scheduled_for", mode="after")
     @classmethod
@@ -57,6 +79,7 @@ class NichePayload(BaseModel):
 class CalendarPayload(BaseModel):
     niche: str
     items: list[CalendarEntry] = Field(min_length=1, max_length=MAX_CALENDAR_ITEMS)
+    evidence: str = ""
 
 
 class TitleOption(BaseModel):
