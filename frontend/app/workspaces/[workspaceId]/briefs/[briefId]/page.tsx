@@ -11,6 +11,7 @@ import { useWorkspace } from "@/components/workspace-context";
 const EDITOR_NEXT: Partial<Record<BriefStatus, { to: BriefStatus; label: string; primary?: boolean }[]>> = {
   assigned: [{ to: "in_progress", label: "Start work", primary: true }, { to: "submitted", label: "Mark delivered" }],
   in_progress: [{ to: "submitted", label: "Mark delivered", primary: true }],
+  changes_requested: [{ to: "in_progress", label: "Resume work", primary: true }, { to: "submitted", label: "Mark revised delivery" }],
 };
 
 function List({ title, items }: { title: string; items: string[] }) {
@@ -73,6 +74,11 @@ export default function BriefPage() {
             <span>Due {fmtDay(b.due_at)}</span>
             {b.followup_count > 0 && <span>· {b.followup_count} follow-up{b.followup_count === 1 ? "" : "s"} sent</span>}
           </span>
+        }
+        actions={
+          <Link className="btn primary sm" href={`/workspaces/${id}/calendar/${b.calendar_item_id}`}>
+            <Icon name="play" size={16} />Open Studio &amp; Uploads
+          </Link>
         }
       />
       <ErrorBox message={error} />
