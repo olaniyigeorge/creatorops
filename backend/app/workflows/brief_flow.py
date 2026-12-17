@@ -20,6 +20,7 @@ from app.db.base import utcnow
 from app.db.models import Action, Brief, BriefStatus, CalendarItem, Workspace
 from app.db.repo import WorkspaceRepo
 from app.gate.autonomy import ActionType, ProposedAction
+from app.integrations import google_calendar
 from app.memory.service import workspace_context
 from app.schemas.brief import BriefPayload, FollowUpPayload
 from app.tasks import dispatch
@@ -115,6 +116,9 @@ def execute_assign_brief(db, action: Action, payload: dict) -> dict:
         workspace = db.get(Workspace, ws_id)
         title = item.idea_json.get("title", "video")
         result["emails"] = [_email_dict(comms.notify_brief_assigned(db, workspace, brief, title, editor))]
+        google_calendar.sync_production_deadline_event(
+            db, workspace, item, due, editor_label=editor.name or editor.email
+        )
     return result
 
 
