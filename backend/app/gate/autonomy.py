@@ -23,6 +23,7 @@ class ActionType(str, Enum):
     ASSIGN_BRIEF = "assign_brief"
     SET_STRATEGY = "set_strategy"  # niche / strategy selection
     SET_CALENDAR = "set_calendar"
+    SYNC_GOOGLE_CALENDAR = "sync_google_calendar"
     PUBLISH_VIDEO = "publish_video"
     GENERATE_VIDEO = "generate_video"  # AI video gen (Veo etc.): costly, optional
 
