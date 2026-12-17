@@ -38,7 +38,11 @@ EXECUTORS: dict[ActionType, Executor] = {}
 
 # Actions with real-world effect must have an executor. Without one the step fails
 # loudly instead of being recorded as "executed" when nothing happened.
-REQUIRES_EXECUTOR = {ActionType.PUBLISH_VIDEO, ActionType.GENERATE_VIDEO}
+REQUIRES_EXECUTOR = {
+    ActionType.PUBLISH_VIDEO,
+    ActionType.GENERATE_VIDEO,
+    ActionType.SYNC_GOOGLE_CALENDAR,
+}
 
 
 # Validators check (and normalise) a proposal payload. They run when an admin edits a
