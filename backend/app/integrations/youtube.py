@@ -1,9 +1,10 @@
 import aiohttp
 import asyncio
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from collections import Counter
 import math
 import re
+from statistics import median
 
 YOUTUBE_API_URL = "https://www.googleapis.com/youtube/v3/videos"
 STOPWORDS = {
@@ -308,3 +309,210 @@ async def collect_signals(api_key, region_code="US", competitors=()):
 def collect_signals_sync(api_key, region_code="US", competitors=()):
     """For Celery workers (no running event loop)."""
     return asyncio.run(collect_signals(api_key, region_code, competitors))
+
+
+# ---------------------------------------------------------------------------
+# Per-topic recent performance checks (search.list + videos.list)
+# ---------------------------------------------------------------------------
+
+MAX_TOPIC_LOOKUPS = 15
+DEFAULT_TOPIC_LOOKBACK_DAYS = 90
+
+
+async def _search_topic_with_session(
+    session,
+    api_key: str,
+    query: str,
+    region_code: str = "US",
+    lookback_days: int = DEFAULT_TOPIC_LOOKBACK_DAYS,
+    max_results: int = 5,
+) -> dict:
+    clean_query = re.sub(r"\s+", " ", query).strip()[:120]
+    published_after = (
+        datetime.now(timezone.utc) - timedelta(days=lookback_days)
+    ).strftime("%Y-%m-%dT%H:%M:%SZ")
+    search_data = await _get_endpoint(
+        session,
+        "search",
+        {
+            "part": "snippet",
+            "type": "video",
+            "q": clean_query,
+            "order": "relevance",
+            "publishedAfter": published_after,
+            "regionCode": region_code,
+            "maxResults": str(max_results),
+            "key": api_key,
+        },
+    )
+    ids = [
+        item.get("id", {}).get("videoId")
+        for item in search_data.get("items", [])
+        if item.get("id", {}).get("videoId")
+    ]
+    if not ids:
+        return {
+            "query": clean_query,
+            "lookback_days": lookback_days,
+            "sample_count": 0,
+            "avg_views_per_day": 0.0,
+            "median_views": 0,
+            "top_video": None,
+            "status": "no_results",
+            "note": f"No videos found in the last {lookback_days} days",
+        }
+    vids_data = await _get_endpoint(
+        session,
+        "videos",
+        {
+            "part": "snippet,statistics",
+            "id": ",".join(ids),
+            "key": api_key,
+        },
+    )
+    metrics = [compute_relevance_for_item(v) for v in vids_data.get("items", [])]
+    if not metrics:
+        return {
+            "query": clean_query,
+            "lookback_days": lookback_days,
+            "sample_count": 0,
+            "avg_views_per_day": 0.0,
+            "median_views": 0,
+            "top_video": None,
+            "status": "no_results",
+            "note": f"No video stats returned in the last {lookback_days} days",
+        }
+    top = max(metrics, key=lambda m: m["avg_views_per_day"])
+    avg_vpd = round(sum(m["avg_views_per_day"] for m in metrics) / len(metrics), 1)
+    med_views = int(median(m["views"] for m in metrics))
+    return {
+        "query": clean_query,
+        "lookback_days": lookback_days,
+        "sample_count": len(metrics),
+        "avg_views_per_day": avg_vpd,
+        "median_views": med_views,
+        "top_video": {
+            "title": (top.get("title") or "").replace("<", "‹").replace(">", "›"),
+            "video_id": top.get("videoId") or "",
+            "views": top.get("views", 0),
+            "avg_views_per_day": round(top.get("avg_views_per_day", 0.0), 1),
+            "published_at": top.get("publishedAt") or "",
+        },
+        "status": "ok",
+        "note": "",
+    }
+
+
+async def search_topic_performance(
+    api_key: str,
+    query: str,
+    region_code: str = "US",
+    lookback_days: int = DEFAULT_TOPIC_LOOKBACK_DAYS,
+    max_results: int = 5,
+) -> dict:
+    """Search YouTube for recent videos matching `query` and summarize performance."""
+    clean_query = re.sub(r"\s+", " ", query).strip()[:120]
+    if not api_key:
+        return {
+            "query": clean_query,
+            "lookback_days": lookback_days,
+            "sample_count": 0,
+            "avg_views_per_day": 0.0,
+            "median_views": 0,
+            "top_video": None,
+            "status": "unavailable",
+            "note": "YOUTUBE_API_KEY is not configured",
+        }
+    async with aiohttp.ClientSession() as session:
+        return await _search_topic_with_session(
+            session, api_key, clean_query, region_code, lookback_days, max_results
+        )
+
+
+async def evaluate_topics(
+    api_key: str,
+    queries: list[str],
+    region_code: str = "US",
+    lookback_days: int = DEFAULT_TOPIC_LOOKBACK_DAYS,
+    max_results: int = 5,
+    max_topics: int = MAX_TOPIC_LOOKUPS,
+) -> dict[str, dict]:
+    """Check recent YouTube performance for each topic query. Never fails the caller."""
+    unique: list[str] = []
+    seen: set[str] = set()
+    for q in queries:
+        clean = re.sub(r"\s+", " ", q or "").strip()
+        key = clean.lower()
+        if clean and key not in seen:
+            seen.add(key)
+            unique.append(clean)
+
+    if not api_key:
+        return {
+            q: {
+                "query": q[:120],
+                "lookback_days": lookback_days,
+                "sample_count": 0,
+                "avg_views_per_day": 0.0,
+                "median_views": 0,
+                "top_video": None,
+                "status": "unavailable",
+                "note": "YOUTUBE_API_KEY is not configured",
+            }
+            for q in unique
+        }
+
+    results: dict[str, dict] = {}
+    to_check = unique[:max_topics]
+    for skipped in unique[max_topics:]:
+        results[skipped] = {
+            "query": skipped[:120],
+            "lookback_days": lookback_days,
+            "sample_count": 0,
+            "avg_views_per_day": 0.0,
+            "median_views": 0,
+            "top_video": None,
+            "status": "unavailable",
+            "note": f"Skipped (exceeded per-run quota cap of {max_topics} topic lookups)",
+        }
+
+    sem = asyncio.Semaphore(4)
+    async with aiohttp.ClientSession() as session:
+
+        async def _one(q: str) -> tuple[str, dict]:
+            async with sem:
+                try:
+                    return q, await _search_topic_with_session(
+                        session, api_key, q, region_code, lookback_days, max_results
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    logger.warning("topic lookup %r failed: %s", q, exc)
+                    return q, {
+                        "query": q[:120],
+                        "lookback_days": lookback_days,
+                        "sample_count": 0,
+                        "avg_views_per_day": 0.0,
+                        "median_views": 0,
+                        "top_video": None,
+                        "status": "unavailable",
+                        "note": f"YouTube lookup failed: {type(exc).__name__}",
+                    }
+
+        checked = await asyncio.gather(*(_one(q) for q in to_check))
+        for q, data in checked:
+            results[q] = data
+    return results
+
+
+def evaluate_topics_sync(
+    api_key: str,
+    queries: list[str],
+    region_code: str = "US",
+    lookback_days: int = DEFAULT_TOPIC_LOOKBACK_DAYS,
+    max_results: int = 5,
+    max_topics: int = MAX_TOPIC_LOOKUPS,
+) -> dict[str, dict]:
+    """Sync wrapper for Celery workers and non-async callers."""
+    return asyncio.run(
+        evaluate_topics(api_key, queries, region_code, lookback_days, max_results, max_topics)
+    )
