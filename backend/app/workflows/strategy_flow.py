@@ -18,7 +18,7 @@ from app.gate.autonomy import ActionType, ProposedAction
 from app.integrations import youtube
 from app.memory.service import add_memory, workspace_context
 from app.schemas.profile import ChannelProfile
-from app.schemas.strategy import CalendarPayload, NichePayload
+from app.schemas.strategy import CalendarPayload, NichePayload, TopicPerformance
 from app.tasks.runner import register_workflow
 from app.workflows.context import (
     Draft,
@@ -40,6 +40,42 @@ def fetch_signals(profile: ChannelProfile) -> youtube.MarketSignals:
     return youtube.collect_signals_sync(
         settings.YOUTUBE_API_KEY, profile.region_code, profile.competitors
     )
+
+
+def check_topic_performance(profile: ChannelProfile, queries: list[str]) -> dict[str, dict]:
+    return youtube.evaluate_topics_sync(
+        settings.YOUTUBE_API_KEY, queries, region_code=profile.region_code
+    )
+
+
+def _lookup_perf(perf_map: dict[str, dict], query: str) -> Optional[dict]:
+    clean = " ".join((query or "").split())
+    if clean in perf_map:
+        return perf_map[clean]
+    low = clean.lower()
+    for k, v in perf_map.items():
+        if k.lower() == low:
+            return v
+    return None
+
+
+def _topic_evidence_summary(perf_map: dict[str, dict]) -> str:
+    if not perf_map:
+        return ""
+    ok = [v for v in perf_map.values() if v.get("status") == "ok"]
+    if ok:
+        days = ok[0].get("lookback_days", 90)
+        lines = [f"YouTube recent performance (last {days} days):"]
+        for v in ok:
+            top = v.get("top_video") or {}
+            top_part = f" | top: {top['title']} ({top.get('views', 0):,} views)" if top.get("title") else ""
+            lines.append(
+                f"- {v['query']}: {v.get('avg_views_per_day', 0):.0f} views/day avg, "
+                f"median {v.get('median_views', 0):,} views ({v.get('sample_count', 0)} videos){top_part}"
+            )
+        return "\n".join(lines)
+    notes = sorted({v.get("note", "") for v in perf_map.values() if v.get("note")})
+    return f"YouTube topic check: {'; '.join(notes)}" if notes else ""
 
 
 # ------------------------------------------------------------- payload validation
@@ -92,8 +128,11 @@ def apply_calendar(db, action, payload: dict) -> dict:
     from datetime import datetime
 
     for item in p["items"]:
+        idea = {k: item[k] for k in ("title", "hook", "keywords", "format")}
+        if item.get("youtube_performance"):
+            idea["youtube_performance"] = item["youtube_performance"]
         repo.add(
-            idea_json={k: item[k] for k in ("title", "hook", "keywords", "format")},
+            idea_json=idea,
             scheduled_for=datetime.fromisoformat(item["scheduled_for"]),
             status="planned",
         )
@@ -129,13 +168,25 @@ def strategy_onboarding(ctx: WorkflowContext) -> dict:
         def gen_niche(feedback: Optional[str]) -> Draft:
             sig = signals()
             ranked = rank_options(
-                agent.propose_niches(context(), sig.summary(), profile.goal, feedback).options,
+                agent.propose_niches(
+                    context(),
+                    sig.summary(),
+                    profile.goal,
+                    feedback,
+                    region_code=profile.region_code,
+                ).options,
                 profile.goal,
             )
+            perf_map = check_topic_performance(profile, [o["name"] for o in ranked])
+            for opt in ranked:
+                perf = _lookup_perf(perf_map, opt["name"])
+                if perf:
+                    opt["youtube_performance"] = TopicPerformance(**perf).model_dump()
+            evidence_parts = [p for p in (sig.summary(), _topic_evidence_summary(perf_map)) if p]
             payload = NichePayload(
                 selected=ranked[0]["name"],
                 options=ranked,
-                evidence=sig.summary(),
+                evidence="\n\n".join(evidence_parts),
                 estimates_note=ESTIMATES_NOTE,
             ).model_dump()
             text = "; ".join(f"{o['name']}: {o['rationale']}" for o in ranked)
@@ -162,14 +213,34 @@ def strategy_onboarding(ctx: WorkflowContext) -> dict:
 
         def gen_calendar(feedback: Optional[str]) -> Draft:
             entries = agent.propose_calendar(
-                context(), signals().summary(), niche, profile.videos_per_week, feedback
+                context(),
+                signals().summary(),
+                niche,
+                profile.videos_per_week,
+                feedback,
+                region_code=profile.region_code,
             )
-            payload = CalendarPayload(niche=niche, items=entries).model_dump(mode="json")
-            text = "; ".join(f"{e.title} - {e.hook}" for e in entries)
+            perf_map = check_topic_performance(profile, [e.title for e in entries])
+            enriched = []
+            for entry in entries:
+                perf = _lookup_perf(perf_map, entry.title)
+                enriched.append(
+                    entry.model_copy(
+                        update={"youtube_performance": TopicPerformance(**perf)}
+                    )
+                    if perf
+                    else entry
+                )
+            payload = CalendarPayload(
+                niche=niche,
+                items=enriched,
+                evidence=_topic_evidence_summary(perf_map),
+            ).model_dump(mode="json")
+            text = "; ".join(f"{e.title} - {e.hook}" for e in enriched)
             return Draft(
                 ProposedAction(
                     type=ActionType.SET_CALENDAR,
-                    summary=f"Plan {len(entries)} videos for '{niche}'",
+                    summary=f"Plan {len(enriched)} videos for '{niche}'",
                     payload=payload,
                 ),
                 content=text,
