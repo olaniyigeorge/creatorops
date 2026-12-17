@@ -1,14 +1,37 @@
+import base64
 import hashlib
+import json
 import secrets
 import uuid
 from datetime import datetime, timedelta, timezone
-from typing import Optional
+from typing import Any, Optional
 
+from cryptography.fernet import Fernet, InvalidToken
 import jwt
 
 from app.core.config import settings
 
 _ALG = "HS256"
+
+
+def _fernet() -> Fernet:
+    key = base64.urlsafe_b64encode(hashlib.sha256(settings.SECRET_KEY.encode()).digest())
+    return Fernet(key)
+
+
+def encrypt_secret(data: dict[str, Any]) -> str:
+    """Encrypt a small JSON-serialisable dict (e.g. OAuth tokens) at rest."""
+    raw = json.dumps(data, separators=(",", ":")).encode()
+    return _fernet().encrypt(raw).decode()
+
+
+def decrypt_secret(token: str) -> dict[str, Any]:
+    """Decrypt a secret previously produced by `encrypt_secret`."""
+    try:
+        raw = _fernet().decrypt(token.encode())
+    except InvalidToken as exc:
+        raise ValueError("Stored OAuth token could not be decrypted") from exc
+    return json.loads(raw.decode())
 
 
 def create_session_token(user_id: uuid.UUID) -> str:
