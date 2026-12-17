@@ -62,6 +62,10 @@ class Workspace(Base):
 
     brand_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
     rubric_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    google_calendar_token: Mapped[Optional[str]] = mapped_column(Text)  # Fernet-encrypted JSON
+    google_calendar_email: Mapped[Optional[str]] = mapped_column(String(320))
+    youtube_token: Mapped[Optional[str]] = mapped_column(Text)  # Fernet-encrypted JSON
+    youtube_channel_title: Mapped[Optional[str]] = mapped_column(String(200))
 
     def to_policy(self) -> WorkspacePolicy:
         return WorkspacePolicy(
@@ -188,6 +192,7 @@ class BriefStatus(str, Enum):
     ASSIGNED = "assigned"
     IN_PROGRESS = "in_progress"
     SUBMITTED = "submitted"  # editor says it is delivered
+    CHANGES_REQUESTED = "changes_requested"  # owner requested revisions
     DONE = "done"  # owner accepted it
 
 
