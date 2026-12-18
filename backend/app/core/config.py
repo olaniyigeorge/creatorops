@@ -1,4 +1,4 @@
-from pydantic import model_validator
+from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -74,6 +74,25 @@ class Settings(BaseSettings):
     LANGSMITH_TRACING: bool = False
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+
+    @field_validator("DATABASE_URL", mode="before")
+    @classmethod
+    def _normalize_postgres_driver(cls, v: str) -> str:
+        # Render Postgres / Supabase / Neon URLs may use postgres://, postgresql://,
+        # postgresql+asyncpg://, or postgresql+psycopg2://, while this app uses sync psycopg (v3).
+        if isinstance(v, str):
+            for prefix in (
+                "postgres://",
+                "postgresql://",
+                "postgresql+asyncpg://",
+                "postgresql+psycopg2://",
+            ):
+                if v.startswith(prefix):
+                    v = "postgresql+psycopg://" + v[len(prefix) :]
+                    break
+            # asyncpg uses ?ssl=require, whereas libpq/psycopg expects ?sslmode=require.
+            v = v.replace("?ssl=require", "?sslmode=require").replace("&ssl=require", "&sslmode=require")
+        return v
 
     @model_validator(mode="after")
     def _require_real_secret_in_production(self):
